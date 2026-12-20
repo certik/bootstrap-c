@@ -66,10 +66,15 @@ seed0 (564 B) ─[FC]─> t_cc.c (311 L) ─[T]─> cc0.c + cc0_<arch>.c (1.4k L
 | 1b | `stage1/cc0.c` (1,262 L) + `cc0_x64.c` (95 L) / `cc0_arm64.c` (113 L) | **T** (`stage1/T.md`) | **C0** | flat native `cc0`, then `cc1a` | `cc0 == cc0b`; `tests/c0_features.c`; `clang` twin matches |
 | 2 | `stage2/cc1_*.c` (~6.5k L/arch, ~7.1k L total) | **C0** | **C11** | flat native `cc1` | `tests/cc1_basic.c`; `cc1 == cc1b`; `clang` fixpoint matches |
 
-`seed0` is the only hand-written machine code in the entire chain. **Every
-file after `seed0` is valid C11 source code** (with zero `#ifdef`s in Stage 1)
-that compiles and runs identically with `clang -fwrapv` and through the
-bootstrap chain.
+`seed0` is the only hand-written machine code in the entire chain. **Only the
+`.hex` files in `stage0/` are platform-specific and must be audited for every
+new platform** (`loader.hex` per OS+CPU, `kernel.hex` per CPU). **Every `.c`
+file after `seed0` — including Stage 1 (`t_cc.c`, `cc0.c`) and Stage 2 (`cc1`)
+— is OS-independent valid C11 source code** (zero `#ifdef`s in Stage 1,
+compiling identically with `clang -fwrapv` and through the bootstrap chain) and
+only has to be audited once (with tiny per-CPU emitter files `cc0_<arch>.c` and
+`cc1_<arch>.c` shared across OSes on the same CPU, e.g. Linux and Windows
+x86_64).
 
 ## The four C subsets
 
