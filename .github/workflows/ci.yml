@@ -1,0 +1,85 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  bootstrap:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux-x86_64
+            os: ubuntu-latest
+          - platform: macos-arm64
+            os: macos-latest
+          - platform: windows-x86_64
+            os: windows-latest
+
+    runs-on: ${{ matrix.os }}
+    name: Bootstrap ${{ matrix.platform }}
+
+    steps:
+      - name: Disable git autocrlf on Windows
+        if: matrix.platform == 'windows-x86_64'
+        shell: bash
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@v6.0.2
+
+      - name: Bootstrap cc1 from hex seed (full verification)
+        shell: bash
+        run: sh bootstrap.sh
+
+      - name: Verify BOOTSTRAP_FAST=1 produces identical cc1
+        shell: bash
+        run: |
+          BOOTSTRAP_FAST=1 sh bootstrap.sh out_fast
+          cmp out/cc1 out_fast/cc1
+
+      - name: Verify clang diverse double-compiling (cc0, cc1a, cc1 fixed-point)
+        if: matrix.platform != 'windows-x86_64'
+        shell: bash
+        run: sh dev/check_with_clang.sh
+
+      - name: Checkout certik/mlir (pinned commit) for tinyc integration test
+        if: matrix.platform != 'windows-x86_64'
+        uses: actions/checkout@v6.0.2
+        with:
+          repository: certik/mlir
+          ref: 68296dcd15276a6654731c33900235fe1abb24f2
+          submodules: recursive
+          path: mlir
+
+      - name: Compile and self-host tinyc with bootstrapped cc1
+        if: matrix.platform != 'windows-x86_64'
+        shell: bash
+        run: |
+          set -eu
+          SEED="$PWD/out/seed0"
+          CC1="$PWD/out/cc1"
+          O="$PWD/out/tinyc"
+          mkdir -p "$O"
+          cd mlir
+          . examples/tinyc/tinyc_sources.sh
+          STDLIB_C_FILES="corec-stdlib/stdlib/stdio.c corec-stdlib/stdlib/stdlib.c corec-stdlib/stdlib/printf.c corec-stdlib/stdlib/string_impl.c"
+          if [ "$(uname -s)" = Darwin ]; then
+            TINYC_DEFS=""
+            SELFHOST_SH=examples/tinyc/selfhost_tinyc_macho_llvm.sh
+          else
+            TINYC_DEFS="-DTINYC_ENABLE_ELF=1"
+            SELFHOST_SH=examples/tinyc/selfhost_tinyc_elf.sh
+          fi
+          # shellcheck disable=SC2086
+          "$SEED" "$CC1" $TINYC_DEFS -I corec -I corec-stdlib/stdlib -I . -o "$O/tinyc0.bin" \
+            $COREC_C_FILES $STDLIB_C_FILES $TINYC_C_FILES $NATIVE_C_FILES bootstrap/platform_bootstrap.c
+          printf '#!/bin/sh\nexec "%s" "%s" "$@"\n' "$SEED" "$O/tinyc0.bin" > "$O/tinyc0"
+          chmod +x "$O/tinyc0"
+          bash "$SELFHOST_SH" "$O/tinyc0" "$O/tinyc1" "$O/stage1"
+          bash "$SELFHOST_SH" "$O/tinyc1" "$O/tinyc2" "$O/stage2"
+          cmp "$O/tinyc1" "$O/tinyc2"
+          echo "tinyc1 == tinyc2: ok"
